@@ -1,0 +1,30 @@
+#
+# HomeKit Servo Button Configuration
+#
+
+# Enable HomeKit (non-MFi mode for development)
+CONFIG_HAP_MFI_ENABLE=n
+
+# Example Configuration - Change these for your device!
+CONFIG_EXAMPLE_USE_HARDCODED_SETUP_CODE=y
+CONFIG_EXAMPLE_SETUP_CODE=111-22-333
+CONFIG_EXAMPLE_SETUP_ID=SRVB
+
+# Wi-Fi Configuration - HARDCODED (change these!)
+CONFIG_APP_WIFI_USE_HARDCODED=y
+CONFIG_APP_WIFI_SSID="YOUR_WIFI_SSID"
+CONFIG_APP_WIFI_PASSWORD="YOUR_WIFI_PASSWORD"
+
+# Partition Configuration
+CONFIG_PARTITION_TABLE_CUSTOM=y
+CONFIG_PARTITION_TABLE_CUSTOM_FILENAME="partitions_hap.csv"
+
+# Flash size - 4MB required for HomeKit
+CONFIG_ESPTOOLPY_FLASHSIZE_4MB=y
+
+# Target ESP32
+CONFIG_IDF_TARGET="esp32"
+
+# LWIP - increase max sockets for HomeKit
+CONFIG_LWIP_MAX_SOCKETS=16
+

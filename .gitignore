@@ -1,0 +1,19 @@
+# Build output
+build/
+
+# Generated sdkconfig (contains credentials) - use sdkconfig.defaults as template
+sdkconfig
+
+# Managed components (downloaded by IDF)
+managed_components/
+
+# Lock file
+dependencies.lock
+
+# Editor/IDE files
+.vscode/
+.idea/
+*.swp
+*.swo
+*~
+.DS_Store

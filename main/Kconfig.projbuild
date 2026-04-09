@@ -1,0 +1,24 @@
+menu "Example Configuration"
+
+    config EXAMPLE_USE_HARDCODED_SETUP_CODE
+        bool "Use hard-coded setup code"
+        default y
+        help
+            Use a hard-coded setup code for HomeKit pairing.
+
+    config EXAMPLE_SETUP_CODE
+        string "HomeKit Setup Code"
+        default "111-22-333"
+        depends on EXAMPLE_USE_HARDCODED_SETUP_CODE
+        help
+            Setup code for HomeKit pairing (format: XXX-XX-XXX).
+
+    config EXAMPLE_SETUP_ID
+        string "HomeKit Setup ID"
+        default "SRVB"
+        depends on EXAMPLE_USE_HARDCODED_SETUP_CODE
+        help
+            Setup ID for HomeKit (4 characters).
+
+endmenu
+
