@@ -2,11 +2,14 @@
  * @file app_main.c
  * @brief HomeKit Servo Button - Control a servo to press physical buttons via HomeKit
  *
- * This creates a HomeKit Garage Door Opener accessory. When activated in HomeKit:
- * 1. Servo moves to press position (simulating a gate button press)
- * 2. Holds briefly to simulate button press
- * 3. Returns to rest position
- * 4. Door state transitions are simulated (Closed → Opening → Open → Closing → Closed)
+ * This creates a HomeKit Garage Door Opener accessory with a companion "Door Sensor Sync"
+ * switch. The garage door button only fires the servo on explicit user taps.
+ * The sync switch receives door state from an external sensor (e.g. Meross MS200)
+ * via HomeKit automation, updating the displayed door state without triggering the servo.
+ *
+ * HomeKit automations to set up:
+ *   - MS200 opens  → turn ON  "Door Sensor Sync"
+ *   - MS200 closes → turn OFF "Door Sensor Sync"
  */
 #include <stdio.h>
 #include <string.h>
@@ -38,8 +41,6 @@ static const char *TAG = "HAP servo-button";
 #define SERVO_ANGLE_PRESS   90           // Press position (degrees)
 #define SERVO_PRESS_MS      300          // How long to hold the press (ms)
 
-// Simulated door transition time (seconds)
-#define DOOR_TRANSITION_SECS  15         // Time for door to fully open/close
 // ============================================================================
 
 // Door state values (HAP spec)
@@ -56,46 +57,6 @@ static const char *TAG = "HAP servo-button";
 static hap_char_t *s_current_door_state_char = NULL;
 static hap_char_t *s_target_door_state_char = NULL;
 static hap_char_t *s_obstruction_char = NULL;
-static uint8_t s_current_door_state = DOOR_STATE_CLOSED;
-
-/**
- * @brief Task that simulates door state transitions after a button press
- */
-static void door_transition_task(void *p)
-{
-    uint8_t target = (uint8_t)(uintptr_t)p;
-    hap_val_t val;
-
-    if (target == TARGET_STATE_OPEN) {
-        // Closed → Opening → Open
-        ESP_LOGI(TAG, "Door opening...");
-        s_current_door_state = DOOR_STATE_OPENING;
-        val.u = DOOR_STATE_OPENING;
-        hap_char_update_val(s_current_door_state_char, &val);
-
-        vTaskDelay(pdMS_TO_TICKS(DOOR_TRANSITION_SECS * 1000));
-
-        ESP_LOGI(TAG, "Door open");
-        s_current_door_state = DOOR_STATE_OPEN;
-        val.u = DOOR_STATE_OPEN;
-        hap_char_update_val(s_current_door_state_char, &val);
-    } else {
-        // Open → Closing → Closed
-        ESP_LOGI(TAG, "Door closing...");
-        s_current_door_state = DOOR_STATE_CLOSING;
-        val.u = DOOR_STATE_CLOSING;
-        hap_char_update_val(s_current_door_state_char, &val);
-
-        vTaskDelay(pdMS_TO_TICKS(DOOR_TRANSITION_SECS * 1000));
-
-        ESP_LOGI(TAG, "Door closed");
-        s_current_door_state = DOOR_STATE_CLOSED;
-        val.u = DOOR_STATE_CLOSED;
-        hap_char_update_val(s_current_door_state_char, &val);
-    }
-
-    vTaskDelete(NULL);
-}
 
 /**
  * @brief Mandatory identify routine for HomeKit
@@ -108,7 +69,9 @@ static int accessory_identify(hap_acc_t *ha)
 }
 
 /**
- * @brief Write callback for the garage door target state characteristic
+ * @brief Write callback for the garage door target state characteristic.
+ *        Only fires the servo — does NOT update door state.
+ *        Actual door state comes from the sync switch via automation.
  */
 static int garage_door_write(hap_write_data_t write_data[], int count,
                              void *serv_priv, void *write_priv)
@@ -126,10 +89,44 @@ static int garage_door_write(hap_write_data_t write_data[], int count,
 
             // Acknowledge the write
             *(write->status) = HAP_STATUS_SUCCESS;
+        }
+    }
+    return HAP_SUCCESS;
+}
 
-            // Start simulated door transition in a separate task
-            xTaskCreate(door_transition_task, "door_transition", 2048,
-                        (void *)(uintptr_t)target, APP_TASK_PRIORITY, NULL);
+/**
+ * @brief Write callback for the "Door Sensor Sync" switch.
+ *        ON = door is open, OFF = door is closed.
+ *        Updates the garage door current state WITHOUT triggering the servo.
+ *        Set up HomeKit automations:
+ *          - MS200 opens  → turn ON  this switch
+ *          - MS200 closes → turn OFF this switch
+ */
+static int door_sensor_sync_write(hap_write_data_t write_data[], int count,
+                                  void *serv_priv, void *write_priv)
+{
+    for (int i = 0; i < count; i++) {
+        hap_write_data_t *write = &write_data[i];
+
+        if (!strcmp(hap_char_get_type_uuid(write->hc), HAP_CHAR_UUID_ON)) {
+            bool sensor_open = write->val.b;
+            hap_val_t val;
+
+            if (sensor_open) {
+                ESP_LOGI(TAG, "Sync switch ON → door is OPEN");
+                val.u = DOOR_STATE_OPEN;
+                hap_char_update_val(s_current_door_state_char, &val);
+                val.u = TARGET_STATE_OPEN;
+                hap_char_update_val(s_target_door_state_char, &val);
+            } else {
+                ESP_LOGI(TAG, "Sync switch OFF → door is CLOSED");
+                val.u = DOOR_STATE_CLOSED;
+                hap_char_update_val(s_current_door_state_char, &val);
+                val.u = TARGET_STATE_CLOSED;
+                hap_char_update_val(s_target_door_state_char, &val);
+            }
+
+            *(write->status) = HAP_STATUS_SUCCESS;
         }
     }
     return HAP_SUCCESS;
@@ -188,6 +185,15 @@ static void app_thread_entry(void *p)
     s_obstruction_char = hap_serv_get_char_by_uuid(service, HAP_CHAR_UUID_OBSTRUCTION_DETECTED);
 
     hap_acc_add_serv(accessory, service);
+
+    // Create "Door Sensor Sync" switch service
+    // This switch receives door state from the Meross MS200 via HomeKit automation.
+    // ON = door open, OFF = door closed. Does NOT trigger the servo.
+    hap_serv_t *sync_switch = hap_serv_switch_create(false);
+    hap_serv_add_char(sync_switch, hap_char_name_create("Door Sensor Sync"));
+    hap_serv_set_write_cb(sync_switch, door_sensor_sync_write);
+    hap_acc_add_serv(accessory, sync_switch);
+
     hap_add_accessory(accessory);
 
 #ifdef CONFIG_EXAMPLE_USE_HARDCODED_SETUP_CODE
